@@ -1,0 +1,29 @@
+[project]
+name = "boxfab-examples"
+version = "0.1.0"
+description = "Runnable Python, TypeScript, and MCP examples for BoxFab microVM sandboxes"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12"
+dependencies = [
+    "boxfab-sdk>=0.1.0",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.14.0",
+    "ruff>=0.9.0",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+explicit_package_bases = true

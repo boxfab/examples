@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "boxfab": {
+      "serverUrl": "https://mcp.boxfab.io/mcp"
+    }
+  }
+}

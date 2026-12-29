@@ -1,0 +1,18 @@
+{
+  "name": "boxfab-examples",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Runnable Python, TypeScript, and MCP examples for BoxFab microVM sandboxes",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@boxfab/sdk": "^0.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.2"
+  }
+}

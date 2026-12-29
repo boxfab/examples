@@ -1,0 +1,116 @@
+name: Examples CI & Validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: boxfab-examples-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  config-check:
+    name: Validate MCP Client Configs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Validate MCP client config snippets (JSON, TOML, Shell)
+        run: |
+          set -euo pipefail
+          for f in 06-mcp-agent-workflows/configs/*.json; do
+            python3 -m json.tool "$f" > /dev/null
+          done
+          python3 -c 'import glob, tomllib; [tomllib.loads(open(p, encoding="utf-8").read()) for p in glob.glob("06-mcp-agent-workflows/configs/*.toml")]'
+          for f in 06-mcp-agent-workflows/configs/*.sh; do
+            bash -n "$f"
+          done
+          echo "All MCP config recipes validated successfully."
+
+  python-check:
+    name: Python Syntax, Ruff Lint & Mypy Strict
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout examples repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Checkout official boxfab-sdk for type verification
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: boxfab/sdk
+          path: .ci-sdk
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install boxfab-sdk, ruff, and mypy
+        run: |
+          set -euo pipefail
+          uv venv .ci-venv --python 3.12
+          uv pip install --python .ci-venv/bin/python ./.ci-sdk/python ruff mypy
+
+      - name: Compile-check all Python examples
+        run: .ci-venv/bin/python -m py_compile 0*/python/*.py
+
+      - name: Lint all Python examples with ruff
+        run: .ci-venv/bin/ruff check 0*/python/*.py
+
+      - name: Typecheck all Python examples against boxfab-sdk
+        run: |
+          set -euo pipefail
+          for f in 0*/python/*.py; do
+            .ci-venv/bin/mypy "$f"
+          done
+
+  typescript-check:
+    name: TypeScript Strict Typecheck (@boxfab/sdk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout examples repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Checkout official @boxfab/sdk for type verification
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: boxfab/sdk
+          path: .ci-sdk
+
+      - name: Set up Bun 1.5.0
+        uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: "1.5.0"
+
+      - name: Build @boxfab/sdk and wire TypeScript toolchain
+        run: |
+          set -euo pipefail
+          (cd .ci-sdk/typescript && bun install --frozen-lockfile && bun run build)
+
+          mkdir -p .ci-tools
+          cat <<'EOF' > .ci-tools/package.json
+          {
+            "private": true,
+            "dependencies": {
+              "@types/node": "^22.15.0",
+              "typescript": "^5.8.2"
+            }
+          }
+          EOF
+          (cd .ci-tools && bun install)
+
+          mkdir -p node_modules/@boxfab node_modules/@types
+          ln -s "$PWD/.ci-sdk/typescript" node_modules/@boxfab/sdk
+          ln -s "$PWD/.ci-tools/node_modules/@types/node" node_modules/@types/node
+
+      - name: Typecheck all TypeScript examples (tsc --noEmit)
+        run: ./.ci-tools/node_modules/.bin/tsc --noEmit

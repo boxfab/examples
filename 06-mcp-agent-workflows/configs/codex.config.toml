@@ -1,0 +1,3 @@
+# Append to ~/.codex/config.toml for Hosted OAuth 2.1 BoxFab MCP access.
+[mcp_servers.boxfab]
+url = "https://mcp.boxfab.io/mcp"

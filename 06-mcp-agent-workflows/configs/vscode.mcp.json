@@ -1,0 +1,8 @@
+{
+  "servers": {
+    "boxfab": {
+      "type": "http",
+      "url": "https://mcp.boxfab.io/mcp"
+    }
+  }
+}

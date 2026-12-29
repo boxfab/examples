@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "boxfab": {
+      "command": "npx",
+      "args": ["-y", "@boxfab/mcp"],
+      "env": {
+        "BOXFAB_API_KEY": "fab_live_..."
+      }
+    }
+  }
+}
