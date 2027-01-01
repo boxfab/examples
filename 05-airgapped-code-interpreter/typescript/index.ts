@@ -2,12 +2,13 @@
  * 05 — Air-Gapped Dual-Runtime Code Interpreter (Python 3.15 + Bun 1.5).
  *
  * Launches both `code-interpreter-python` and `code-interpreter-js` behind
- * `egress.preset = "deny"` (zero outbound internet access) and executes stateful
- * Polars/DuckDB analytics + Bun TypeScript transformations via the built-in
+ * `egress.preset = "deny"` (zero outbound internet access), asserts the effective
+ * host-enforced `sbx.egress` policy before execution, and runs stateful Polars/DuckDB
+ * analytics + Bun TypeScript transformations via the built-in
  * `sbx.codeInterpreter.runCode(...)` SDK helper with streaming stdout callbacks.
  */
 
-import { BoxFabClient } from "@boxfab/sdk";
+import { BoxFabClient, type EgressConfig } from "@boxfab/sdk";
 
 const SAMPLE_SALES_CSV = `region,quarter,revenue_usd,orders
 us-west,Q1,142000,820
@@ -54,6 +55,16 @@ print("Air-gap blocked outbound HTTPS:", airgap_blocked)
 json.dumps({"airgap_blocked": airgap_blocked, "regions": summary_rows})
 `;
 
+function verifyAirgapEgress(label: string, egress: EgressConfig | null): EgressConfig {
+  if (!egress || egress.preset !== "deny") {
+    throw new Error(
+      `Expected host-enforced egress preset 'deny' for ${label} sandbox, ` +
+        `got ${JSON.stringify(egress)}`,
+    );
+  }
+  return egress;
+}
+
 async function main(): Promise<void> {
   const client = new BoxFabClient();
 
@@ -74,6 +85,15 @@ async function main(): Promise<void> {
   ]);
 
   try {
+    // Host-side containment audit: confirm the rack enforces `egress.preset === "deny"`.
+    const pyEgress = verifyAirgapEgress("python", pySbx.egress);
+    const jsEgress = verifyAirgapEgress("js", jsSbx.egress);
+    console.log(
+      `[egress] Host-enforced air-gap verified: ` +
+        `python=${pyEgress.preset} (allow_domains=${JSON.stringify(pyEgress.allow_domains ?? [])}), ` +
+        `js=${jsEgress.preset} (allow_domains=${JSON.stringify(jsEgress.allow_domains ?? [])})`,
+    );
+
     const [pyHealth, jsHealth] = await Promise.all([
       pySbx.codeInterpreter.health(),
       jsSbx.codeInterpreter.health(),

@@ -3,7 +3,7 @@
 Launch a hardened non-root coding agent (`agent-claude` or `agent-codex`) behind BoxFab's curated `ai_apis` egress firewall and **Host-Side Secret Injection** (`SecretBinding`), proving that guest RAM only ever holds opaque `bf_sec_...` placeholders while outbound HTTPS calls to allowlisted APIs authenticate transparently.
 
 - **Docs Guides:** [Zero-Secret Autonomous Coding Agent](https://docs.boxfab.io/docs/guides/zero-secret-coding-agent) · [Host-Side Secrets](https://docs.boxfab.io/docs/platform/secrets)
-- **BoxFab Primitives:** Hardened non-root templates (`agent-claude`, `agent-codex`), `SecretBinding`, `egress.preset = "ai_apis"`
+- **BoxFab Primitives:** Hardened non-root templates (`agent-claude`, `agent-codex`), `SecretBinding`, `egress.preset = "ai_apis"`, host-side `sbx.egress` inspection, `sbx.exec(..., user="user")`
 
 ## Prerequisites: Store Write-Only Workspace Secrets
 
@@ -30,10 +30,11 @@ curl -X POST "https://api.boxfab.io/v1/tenants/${TENANT_ID}/secrets" \
 
 ## What This Example Verifies
 
-1. **Non-root confinement:** Confirms the sandbox runs as unprivileged `user` with `sudo` completely removed.
-2. **Zero-secret guest RAM proof:** Inspects `$ANTHROPIC_API_KEY` (or `$OPENAI_API_KEY`) and `$GITHUB_TOKEN` inside the guest and asserts they hold only opaque `bf_sec_...` placeholders — never real provider keys.
-3. **Egress firewall proof:** Attempts an outbound request to `https://example.com` and confirms `egress.preset = "ai_apis"` blocks unauthorized domains.
-4. **Transparent host-side injection:** Runs an authenticated HTTPS API call and a headless coding-agent task on a seeded repository in `/workspace/app`, where the host egress proxy injects the real credential strictly on the allowlisted API host.
+1. **Host-side egress policy audit (`sbx.egress`):** Inspects the effective enforced `sbx.egress` policy (`preset` + `allow_domains`) returned on the sandbox handle before running any workload.
+2. **Non-root execution (`exec(..., user="user")`):** Executes the confinement check, repository initialization, coding-agent run, and verification tests explicitly as unprivileged `user` with `sudo` completely removed.
+3. **Zero-secret guest RAM proof:** Inspects `$ANTHROPIC_API_KEY` (or `$OPENAI_API_KEY`) and `$GITHUB_TOKEN` inside the guest and asserts they hold only opaque `bf_sec_...` placeholders — never real provider keys.
+4. **Egress firewall proof:** Attempts an outbound request to `https://example.com` and confirms `egress.preset = "ai_apis"` blocks unauthorized domains.
+5. **Transparent host-side injection:** Runs an authenticated HTTPS API call and a headless coding-agent task on a seeded repository in `/workspace/app`, where the host egress proxy injects the real credential strictly on the allowlisted API host.
 
 ## Run
 

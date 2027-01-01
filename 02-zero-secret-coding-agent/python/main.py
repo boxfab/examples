@@ -2,10 +2,12 @@
 
 Launches a hardened non-root `agent-claude` or `agent-codex` sandbox with
 `egress.preset = "ai_apis"` and host-side `SecretBinding` entries, proving that:
-1. Guest processes run strictly non-root with `sudo` removed.
-2. Guest environment variables hold only opaque `bf_sec_...` placeholders.
-3. Unauthorized outbound hosts are blocked by the curated `ai_apis` firewall.
-4. Outbound HTTPS API calls to allowlisted AI/GitHub hosts authenticate transparently.
+1. The returned sandbox exposes the effective host-enforced `sbx.egress` policy.
+2. Guest agent commands execute explicitly as unprivileged `user` (`exec(..., user="user")`)
+   with `sudo` removed.
+3. Guest environment variables hold only opaque `bf_sec_...` placeholders.
+4. Unauthorized outbound hosts are blocked by the curated `ai_apis` firewall.
+5. Outbound HTTPS API calls to allowlisted AI/GitHub hosts authenticate transparently.
 """
 
 from __future__ import annotations
@@ -110,19 +112,33 @@ def main() -> None:
             ttl_seconds=1800,
         ) as sbx,
     ):
-        print(f"[sandbox] Launched {sbx.sandbox_id} from '{template}' (egress=ai_apis)")
+        print(f"[sandbox] Launched {sbx.sandbox_id} from '{template}'")
 
-        # 1. Verify non-root confinement and absence of sudo.
+        # 1. Inspect the effective host-enforced egress containment policy returned by the rack.
+        egress = sbx.egress
+        if egress is None or egress.preset != "ai_apis":
+            raise AssertionError(
+                f"Expected host-enforced egress preset 'ai_apis', got {egress!r}"
+            )
+        extra_domains = ", ".join(egress.allow_domains) or "(preset defaults)"
+        print(
+            f"[egress] Host-enforced policy: preset={egress.preset} "
+            f"allow_domains={extra_domains}"
+        )
+
+        # 2. Verify non-root confinement via `exec(..., user="user")` and absence of sudo.
         confinement = sbx.exec(
-            'echo "user=$(id -un) uid=$(id -u) sudo=$(command -v sudo || echo removed)"'
+            'echo "user=$(id -un) uid=$(id -u) sudo=$(command -v sudo || echo removed)"',
+            user="user",
         )
         print(f"[security] Confinement: {confinement.stdout.strip()}")
 
-        # 2. Prove guest RAM only holds opaque `bf_sec_...` placeholders.
+        # 3. Prove guest RAM only holds opaque `bf_sec_...` placeholders.
         for binding in secrets:
             check = sbx.exec(
                 f'python3 -c "import os; v = os.environ.get({binding.env_var!r}, \'\'); '
-                'print(v[:18])"'
+                'print(v[:18])"',
+                user="user",
             )
             observed = check.stdout.strip()
             if any(observed.startswith(prefix) for prefix in REAL_SECRET_PREFIXES):
@@ -137,15 +153,16 @@ def main() -> None:
                 "(opaque placeholder — real key stays on host)"
             )
 
-        # 3. Prove unauthorized outbound hosts are blocked by `egress.preset = "ai_apis"`.
+        # 4. Prove unauthorized outbound hosts are blocked by `egress.preset = "ai_apis"`.
         blocked = sbx.exec(
             "curl -sS --max-time 5 https://example.com > /dev/null 2>&1 "
-            "&& echo ALLOWED || echo BLOCKED"
+            "&& echo ALLOWED || echo BLOCKED",
+            user="user",
         )
         print(f"[egress] Probe to unauthorized host example.com -> {blocked.stdout.strip()}")
 
-        # 4. Prove transparent host-side credential injection on allowlisted HTTPS APIs.
-        probe = sbx.exec(api_probe_cmd, timeout_seconds=30)
+        # 5. Prove transparent host-side credential injection on allowlisted HTTPS APIs.
+        probe = sbx.exec(api_probe_cmd, timeout_seconds=30, user="user")
         print(
             f"[egress] Authenticated probe to {primary_secret.allowed_hosts[0]} "
             f"-> HTTP {probe.stdout.strip()}"
@@ -157,29 +174,33 @@ def main() -> None:
                 '-H "User-Agent: boxfab-examples" '
                 "https://api.github.com/user",
                 timeout_seconds=30,
+                user="user",
             )
             print(
                 "[egress] Authenticated probe to api.github.com -> "
                 f"HTTP {gh_probe.stdout.strip()}"
             )
 
-        # 5. Seed a small git repository and run the autonomous coding agent headlessly.
-        sbx.exec(
-            "mkdir -p /workspace/app && cd /workspace/app && git init -q && "
-            "git config user.email 'agent@boxfab.io' && git config user.name 'BoxFab Agent'"
-        )
+        # 6. Seed a small git repository and run the autonomous coding agent as non-root `user`.
+        sbx.exec("mkdir -p /workspace/app")
         sbx.files.write("/workspace/app/pricing.py", SAMPLE_APP)
         sbx.files.write("/workspace/app/test_pricing.py", SAMPLE_TEST)
-        sbx.exec("cd /workspace/app && git add . && git commit -q -m 'Seed failing test'")
+        sbx.exec("chown -R user:user /workspace/app")
+        sbx.exec(
+            "cd /workspace/app && git init -q && "
+            "git config user.email 'agent@boxfab.io' && git config user.name 'BoxFab Agent' && "
+            "git add . && git commit -q -m 'Seed failing test'",
+            user="user",
+        )
 
-        print(f"[agent] Running headless {template} session...")
-        run_res = sbx.exec(agent_cmd, timeout_seconds=300)
+        print(f"[agent] Running headless {template} session as user='user'...")
+        run_res = sbx.exec(agent_cmd, timeout_seconds=300, user="user")
         print(f"[agent] Exit code: {run_res.exit_code} ({run_res.duration_ms} ms)")
 
-        verify = sbx.exec("cd /workspace/app && python3 -m unittest -v")
+        verify = sbx.exec("cd /workspace/app && python3 -m unittest -v", user="user")
         print(f"[verify] Unit tests exit_code={verify.exit_code}")
 
-        diff = sbx.exec("git -C /workspace/app diff")
+        diff = sbx.exec("git -C /workspace/app diff", user="user")
         if diff.stdout.strip():
             print("\n[diff] Patch produced by zero-secret coding agent:\n")
             print(diff.stdout.strip())

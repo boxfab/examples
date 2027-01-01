@@ -1,8 +1,9 @@
 """05 — Air-Gapped Dual-Runtime Code Interpreter (Python 3.15 + Bun 1.5).
 
 Launches both `code-interpreter-python` and `code-interpreter-js` behind
-`egress.preset = "deny"` (zero outbound internet access) and executes stateful
-Polars/DuckDB analytics + Bun TypeScript transformations via the built-in
+`egress.preset = "deny"` (zero outbound internet access), asserts the effective
+host-enforced `sbx.egress` policy before execution, and runs stateful Polars/DuckDB
+analytics + Bun TypeScript transformations via the built-in
 `sbx.code_interpreter.run_code(...)` SDK helper with streaming stdout callbacks.
 """
 
@@ -64,6 +65,15 @@ json.dumps({"airgap_blocked": airgap_blocked, "regions": summary_rows})
 """
 
 
+def verify_airgap_egress(label: str, egress: EgressConfig | None) -> EgressConfig:
+    """Assert host-side egress metadata confirms air-gapped `preset == 'deny'`."""
+    if egress is None or egress.preset != "deny":
+        raise AssertionError(
+            f"Expected host-enforced egress preset 'deny' for {label} sandbox, got {egress!r}"
+        )
+    return egress
+
+
 async def main() -> None:
     async with AsyncBoxFabClient() as client:
         # Boot both air-gapped sandboxes concurrently with zero internet egress.
@@ -83,6 +93,15 @@ async def main() -> None:
         )
 
         try:
+            # Host-side containment audit: confirm the rack enforces `egress.preset == "deny"`.
+            py_egress = verify_airgap_egress("python", py_sbx.egress)
+            js_egress = verify_airgap_egress("js", js_sbx.egress)
+            print(
+                f"[egress] Host-enforced air-gap verified: "
+                f"python={py_egress.preset} (allow_domains={py_egress.allow_domains}), "
+                f"js={js_egress.preset} (allow_domains={js_egress.allow_domains})"
+            )
+
             py_health, js_health = await asyncio.gather(
                 py_sbx.code_interpreter.health(),
                 js_sbx.code_interpreter.health(),

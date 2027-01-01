@@ -117,9 +117,9 @@ Once connected, paste any of these prompts directly into Claude Code, Cursor, Co
 
 ### Playbook B — Zero-Secret Autonomous Repo Audit (`secret_list`)
 
-**Tools exercised:** `secret_list`, `sandbox_create` (with `secret_bindings` + `egress_preset: "ai_apis"`), `sandbox_exec`, `sandbox_destroy`
+**Tools exercised:** `secret_list`, `sandbox_create` (with `secret_bindings` + `egress_preset: "ai_apis"`), `sandbox_exec` (with `user: "user"`), `sandbox_destroy`
 
-> Call `secret_list` first to inspect which write-only workspace secrets are configured (confirming no plaintext values are returned). Then launch a hardened `agent-claude` sandbox with `egress_preset: "ai_apis"` and bind the available AI API secret via `secret_bindings`. Inside the sandbox, verify `id`, confirm `sudo` is absent, verify the guest environment variable holds only an opaque `bf_sec_...` placeholder, verify `https://example.com` is blocked by the firewall, run a quick authenticated API check against the allowlisted endpoint, and destroy the sandbox.
+> Call `secret_list` first to inspect which write-only workspace secrets are configured (confirming no plaintext values are returned). Then launch a hardened `agent-claude` sandbox with `egress_preset: "ai_apis"` and bind the available AI API secret via `secret_bindings`. Verify the effective host-enforced `egress` policy returned on the sandbox, then invoke `sandbox_exec` with `user: "user"` to verify `id`, confirm `sudo` is absent, verify the guest environment variable holds only an opaque `bf_sec_...` placeholder, verify `https://example.com` is blocked by the firewall, run a quick authenticated API check against the allowlisted endpoint, and destroy the sandbox.
 
 ### Playbook C — Live Burst-Scale Compilation (`sandbox_scale`)
 
@@ -129,9 +129,9 @@ Once connected, paste any of these prompts directly into Claude Code, Cursor, Co
 
 ### Playbook D — Custom Dockerfile Build & Reusable Snapshot Eval (`template_build` + `snapshot_create`)
 
-**Tools exercised:** `template_build`, `sandbox_create`, `sandbox_exec`, `snapshot_create`, `snapshot_list`, `sandbox_destroy`, `snapshot_delete`
+**Tools exercised:** `template_build` (with `default_vcpu` / `default_mem_mib`), `sandbox_create`, `sandbox_exec`, `snapshot_create`, `snapshot_list`, `sandbox_destroy`, `snapshot_delete`
 
-> Call `template_build` to build a private template named `mcp-duckdb-eval` from a standard Dockerfile based on `python:3.12-slim` with `pip install --no-cache-dir duckdb pytest` and `ready_command: "python3 -c 'import duckdb, pytest'"`. Boot a sandbox from `mcp-duckdb-eval`, materialize a 100k-row DuckDB file at `/workspace/bench.duckdb`, capture a reusable memory snapshot via `snapshot_create` (`memory: true`, `name: "mcp-duckdb-warm"`), destroy the builder sandbox, spawn 2 air-gapped sandboxes (`egress_preset: "deny"`) directly from `"mcp-duckdb-warm"` to run parallel SQL checks, then clean up both sandboxes and delete the snapshot.
+> Call `template_build` to build a private template named `mcp-duckdb-eval` from a standard Dockerfile based on `python:3.12-slim` with `pip install --no-cache-dir duckdb pytest`, `default_vcpu: 4`, `default_mem_mib: 4096`, `max_vcpu: 8`, `max_mem_mib: 16384`, and `ready_command: "python3 -c 'import duckdb, pytest'"`. Boot a sandbox from `mcp-duckdb-eval` (inheriting those template compute defaults), materialize a 100k-row DuckDB file at `/workspace/bench.duckdb`, capture a reusable memory snapshot via `snapshot_create` (`memory: true`, `name: "mcp-duckdb-warm"`), destroy the builder sandbox, spawn 2 air-gapped sandboxes (`egress_preset: "deny"`) directly from `"mcp-duckdb-warm"` to run parallel SQL checks, then clean up both sandboxes and delete the snapshot.
 
 ### Playbook E — Monthly Cost & Sandbox Hygiene Audit (`usage_cost_summary`)
 
