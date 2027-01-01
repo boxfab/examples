@@ -1,7 +1,8 @@
 /**
  * 04 — Warm-Cache Eval Harness with Standard Dockerfile & Reusable Snapshots.
  *
- * Builds a custom template directly from a standard Dockerfile with live SSE log streaming,
+ * Builds a custom template directly from a standard Dockerfile with default compute sizing
+ * (`default_vcpu`, `default_mem_mib`, `max_vcpu`, `max_mem_mib`) and live SSE log streaming,
  * warms a DuckDB benchmark cache, captures a persistent reusable memory snapshot
  * (`memory: true`), deletes the source builder VM, and fans out 10 parallel air-gapped
  * evaluation sandboxes from that snapshot.
@@ -108,29 +109,41 @@ async function main(): Promise<void> {
   let createdSnapshotId: string | null = null;
 
   try {
-    // Step 1: Build custom template from standard Dockerfile with live SSE logs.
+    // Step 1: Build custom template from standard Dockerfile with default compute sizing
+    // and live SSE build logs.
     console.log(`[build] Building template '${templateName}' from Dockerfile...`);
     const build = await client.templates.buildFromDockerfile({
       name: templateName,
       dockerfile,
       ready_command: "python3 -c 'import duckdb, pytest'",
+      default_vcpu: 4,
+      default_mem_mib: 4096,
+      max_vcpu: 8,
+      max_mem_mib: 16384,
       onLog: (line) => console.log(`  [${line.stage}] ${line.line}`),
     });
     createdTemplateId = build.template_id;
     const templateRef = build.template_id ?? templateName;
     console.log(
-      `[build] Ready template_id=${templateRef} in ${build.duration_ms} ms (status=${build.status})`,
+      `[build] Ready template_id=${templateRef} in ${build.duration_ms} ms ` +
+        `(status=${build.status}, defaults=4 vCPU / 4096 MiB, max=8 vCPU / 16384 MiB)`,
     );
 
-    // Step 2: Launch builder sandbox, warm dataset cache, and capture memory snapshot.
+    // Step 2: Launch builder sandbox (inheriting template compute defaults),
+    // warm dataset cache, and capture memory snapshot.
     const builder = await client.sandboxes.create({
       template: templateRef,
-      compute: { vcpu_milli: 4000, max_vcpus: 8, mem_mib: 4096, max_mem_mib: 16384 },
       egress: { preset: "deny" },
       ttl_seconds: 600,
     });
 
     try {
+      const rc = builder.data.requested_compute;
+      console.log(
+        `[builder] Launched ${builder.sandboxId} inheriting template defaults: ` +
+          `vcpu=${(rc.vcpu_milli / 1000).toFixed(1)} (max ${rc.max_vcpus}), ` +
+          `mem=${rc.mem_mib} MiB (max ${rc.max_mem_mib} MiB)`,
+      );
       await builder.files.write("/workspace/warm_cache.py", WARM_DATASET_SCRIPT);
       await builder.files.write("/workspace/grade_task.py", EVAL_GRADER_SCRIPT);
 

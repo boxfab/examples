@@ -1,6 +1,7 @@
 """04 — Warm-Cache Eval Harness with Standard Dockerfile & Reusable Snapshots.
 
-Builds a custom template directly from a standard Dockerfile with live SSE log streaming,
+Builds a custom template directly from a standard Dockerfile with default compute sizing
+(`default_vcpu`, `default_mem_mib`, `max_vcpu`, `max_mem_mib`) and live SSE log streaming,
 warms a DuckDB benchmark cache, captures a persistent reusable memory snapshot
 (`memory=True`), deletes the source builder VM, and fans out 10 parallel air-gapped
 evaluation sandboxes from that snapshot.
@@ -14,7 +15,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from boxfab_sdk import AsyncBoxFabClient, ComputeSpec, EgressConfig
+from boxfab_sdk import AsyncBoxFabClient, EgressConfig
 
 WARM_DATASET_SCRIPT = """\
 import duckdb
@@ -121,29 +122,41 @@ async def main() -> None:
 
     async with AsyncBoxFabClient() as client:
         try:
-            # Step 1: Build custom template from standard Dockerfile with live SSE logs.
+            # Step 1: Build custom template from standard Dockerfile with default compute sizing
+            # and live SSE build logs.
             print(f"[build] Building template '{template_name}' from {dockerfile_path.name}...")
             build = await client.templates.build_from_dockerfile(
                 template_name,
                 dockerfile_path,
                 ready_command="python3 -c 'import duckdb, pytest'",
+                default_vcpu=4,
+                default_mem_mib=4096,
+                max_vcpu=8,
+                max_mem_mib=16384,
                 on_log=lambda line: print(f"  [{line.stage}] {line.line}"),
             )
             created_template_id = build.template_id
             template_ref = build.template_id or template_name
             print(
                 f"[build] Ready template_id={template_ref} in {build.duration_ms} ms "
-                f"(status={build.status})"
+                f"(status={build.status}, defaults=4 vCPU / 4096 MiB, max=8 vCPU / 16384 MiB)"
             )
 
-            # Step 2: Launch builder sandbox, warm dataset cache, and capture memory snapshot.
+            # Step 2: Launch builder sandbox (inheriting template compute defaults),
+            # warm dataset cache, and capture memory snapshot.
             builder = await client.sandboxes.create(
                 template_ref,
-                compute=ComputeSpec(vcpu_milli=4000, max_vcpus=8, mem_mib=4096, max_mem_mib=16384),
                 egress=EgressConfig(preset="deny"),
                 ttl_seconds=600,
             )
             try:
+                rc = builder.requested_compute
+                vcpu_str = f"{rc.vcpu_milli / 1000:.1f}" if rc.vcpu_milli is not None else "?"
+                print(
+                    f"[builder] Launched {builder.sandbox_id} inheriting template defaults: "
+                    f"vcpu={vcpu_str} (max {rc.max_vcpus}), "
+                    f"mem={rc.mem_mib} MiB (max {rc.max_mem_mib} MiB)"
+                )
                 await builder.files.write("/workspace/warm_cache.py", WARM_DATASET_SCRIPT)
                 await builder.files.write("/workspace/grade_task.py", EVAL_GRADER_SCRIPT)
 
